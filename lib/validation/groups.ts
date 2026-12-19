@@ -15,3 +15,17 @@ export const createGroupSchema = z.object({
   avatar_media_type: z.enum(['movie', 'tv']).nullable().optional(),
   avatar_poster_path: z.string().trim().max(200).nullable().optional(),
 });
+
+export const groupPermissionsSchema = z.object({
+  approve_requests: z.boolean().default(false),
+  remove_members: z.boolean().default(false),
+  manage_recommendations: z.boolean().default(false),
+  moderate_notes: z.boolean().default(false),
+});
+
+export const updateMemberRoleSchema = z.object({
+  groupId: z.string().uuid('ID do grupo inválido.'),
+  targetUserId: z.string().uuid('ID do usuário inválido.'),
+  role: z.enum(['ADMIN', 'MEMBER']),
+  permissions: groupPermissionsSchema.partial().optional(),
+});
