@@ -2,13 +2,19 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import {
+  GroupAvatarPicker,
+  type SelectedAvatarMedia,
+} from '@/components/GroupAvatarPicker';
 
 interface GroupRow {
   id: string;
   name: string;
   description: string | null;
   owner_id: string;
+  avatar_poster_path?: string | null;
 }
 
 export default function GruposPage() {
@@ -18,6 +24,7 @@ export default function GruposPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [avatarMedia, setAvatarMedia] = useState<SelectedAvatarMedia | null>(null);
 
   async function loadGroups(search = '') {
     const res = await fetch(`/api/groups?q=${encodeURIComponent(search)}`);
@@ -38,7 +45,13 @@ export default function GruposPage() {
     const res = await fetch('/api/groups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, description }),
+      body: JSON.stringify({
+        name,
+        description,
+        avatar_tmdb_id: avatarMedia?.tmdb_id ?? null,
+        avatar_media_type: avatarMedia?.media_type ?? null,
+        avatar_poster_path: avatarMedia?.poster_path ?? null,
+      }),
     });
     const data = await res.json();
 
@@ -49,13 +62,16 @@ export default function GruposPage() {
 
     setName('');
     setDescription('');
+    setAvatarMedia(null);
     setFeedback(`Grupo "${data.group.name}" criado com sucesso!`);
     loadGroups(query);
   }
 
   async function handleRequestJoin(groupId: string) {
     setFeedback(null);
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     if (!user) return;
 
     const { error } = await supabase.from('group_members').insert({
@@ -96,7 +112,7 @@ export default function GruposPage() {
       {/* Criar Grupo */}
       <form
         onSubmit={handleCreateGroup}
-        className="rounded-2xl bg-[#1A1D24] border border-[#2B303B] p-5 space-y-3"
+        className="rounded-2xl bg-[#1A1D24] border border-[#2B303B] p-5 space-y-4"
       >
         <h2 className="font-semibold">Criar novo grupo</h2>
         <input
@@ -117,6 +133,9 @@ export default function GruposPage() {
           onChange={(e) => setDescription(e.target.value)}
           className="w-full rounded-lg bg-[#20242C] border border-[#2B303B] px-4 py-2 text-sm focus:outline-none focus:border-[#F59E0B]"
         />
+
+        <GroupAvatarPicker value={avatarMedia} onChange={setAvatarMedia} />
+
         <button
           type="submit"
           className="rounded-lg bg-[#F59E0B] hover:bg-[#FF9F1C] text-[#111317] font-semibold px-4 py-2 text-sm transition"
@@ -150,11 +169,26 @@ export default function GruposPage() {
               key={group.id}
               className="rounded-xl bg-[#20242C] border border-[#2B303B] p-4 flex flex-col gap-3"
             >
-              <div>
-                <h3 className="font-semibold text-[#F9FAFB]">{group.name}</h3>
-                {group.description && (
-                  <p className="text-xs text-[#9CA3AF] mt-1 line-clamp-2">{group.description}</p>
+              <div className="flex items-start gap-3">
+                {group.avatar_poster_path ? (
+                  <img
+                    src={`https://image.tmdb.org/t/p/w92${group.avatar_poster_path}`}
+                    alt={group.name}
+                    className="w-12 h-16 rounded-lg object-cover border border-[#2B303B] shrink-0"
+                  />
+                ) : (
+                  <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#F59E0B]/15 text-[#F59E0B] shrink-0">
+                    <Users size={20} />
+                  </div>
                 )}
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-[#F9FAFB] truncate">{group.name}</h3>
+                  {group.description && (
+                    <p className="text-xs text-[#9CA3AF] mt-1 line-clamp-2">
+                      {group.description}
+                    </p>
+                  )}
+                </div>
               </div>
               <div className="mt-auto flex items-center gap-2">
                 <button

@@ -1,64 +1,128 @@
 import { NextResponse } from 'next/server';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 
-const inviteBodySchema = z.object({
-  targetUserId: z.string().uuid(),
+const inviteSchema = z.object({
+  email: z.string().trim().email('Informe um e-mail válido.'),
 });
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-
   const { id: groupId } = await context.params;
-  if (!z.string().uuid().safeParse(groupId).success) {
-    return NextResponse.json({ error: 'ID de grupo inválido' }, { status: 400 });
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
   const body = await request.json().catch(() => null);
-  const parsed = inviteBodySchema.safeParse(body);
+  const parsed = inviteSchema.safeParse(body);
+
   if (!parsed.success) {
-    return NextResponse.json({ error: 'Usuário alvo inválido' }, { status: 400 });
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? 'E-mail inválido' },
+      { status: 400 }
+    );
   }
 
-  // Checagem explícita de propriedade (OWNER) antes de gerar token
-  const { data: group } = await supabase
+  // Confirma que o grupo existe e pertence ao usuário logado
+  const { data: group, error: groupError } = await supabase
     .from('groups')
-    .select('owner_id')
+    .select('id, owner_id')
     .eq('id', groupId)
     .maybeSingle();
 
-  if (!group || group.owner_id !== user.id) {
+  if (groupError || !group) {
+    return NextResponse.json({ error: 'Grupo não encontrado' }, { status: 404 });
+  }
+
+  if (group.owner_id !== user.id) {
     return NextResponse.json(
-      { error: 'Apenas o criador (OWNER) do grupo pode convidar membros diretamente.' },
+      { error: 'Apenas o dono pode convidar membros para este grupo' },
       { status: 403 }
     );
   }
 
-  const inviteToken = randomUUID();
-  const { error } = await supabase.from('group_members').insert({
-    group_id: groupId,
-    user_id: parsed.data.targetUserId,
-    role: 'MEMBER',
-    permissions: {},
-    status: 'INVITED',
-    invite_token: inviteToken,
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!supabaseUrl || !serviceRoleKey) {
+    return NextResponse.json(
+      { error: 'Configuração de servidor ausente para convites.' },
+      { status: 500 }
+    );
+  }
+
+  const adminClient = createAdminClient(supabaseUrl, serviceRoleKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
   });
 
-  if (error) {
-    if (error.code === '23505') {
-      return NextResponse.json({ error: 'Usuário já possui vínculo com este grupo.' }, { status: 409 });
+  // Busca o usuário pelo e-mail no auth.users (apenas no servidor)
+  const targetEmail = parsed.data.email.toLowerCase();
+  const { data: usersData, error: listError } = await adminClient.auth.admin.listUsers();
+
+  if (listError) {
+    console.error('[POST /api/groups/[id]/invite] Erro ao buscar usuários:', listError);
+    return NextResponse.json(
+      { error: 'Erro ao localizar usuário no servidor.' },
+      { status: 500 }
+    );
+  }
+
+  const invitedUser = usersData.users.find(
+    (u) => u.email?.toLowerCase() === targetEmail
+  );
+
+  if (!invitedUser) {
+    return NextResponse.json(
+      { error: 'Nenhuma conta encontrada com esse e-mail no CineClube.' },
+      { status: 404 }
+    );
+  }
+
+  // Garante que o profile exista antes de inserir em group_members
+  await adminClient.from('profiles').upsert(
+    {
+      id: invitedUser.id,
+      display_name:
+        (invitedUser.user_metadata?.display_name as string | undefined) ||
+        targetEmail.split('@')[0],
+    },
+    { onConflict: 'id', ignoreDuplicates: true }
+  );
+
+  const { error: insertError } = await adminClient.from('group_members').insert({
+    group_id: groupId,
+    user_id: invitedUser.id,
+    role: 'MEMBER',
+    status: 'ACTIVE',
+  });
+
+  if (insertError) {
+    if (insertError.code === '23505') {
+      return NextResponse.json(
+        { error: 'Este usuário já participa ou já foi convidado para o grupo.' },
+        { status: 409 }
+      );
     }
-    return NextResponse.json({ error: 'Não foi possível gerar o convite.' }, { status: 500 });
+    console.error('[POST /api/groups/[id]/invite] Erro ao adicionar membro:', insertError);
+    return NextResponse.json(
+      { error: 'Falha ao adicionar membro ao grupo.' },
+      { status: 500 }
+    );
   }
 
   return NextResponse.json({
-    inviteUrl: `/convite/${inviteToken}`,
-    inviteToken,
-  }, { status: 201 });
+    invited: true,
+    email: targetEmail,
+  });
 }
