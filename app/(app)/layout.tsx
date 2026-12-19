@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Home, Compass, Users, Bookmark, CheckCircle2, Heart, Shield, Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { UserAvatar } from '@/components/UserAvatar';
+import { LogoutButton } from '@/components/LogoutButton';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
@@ -14,6 +15,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .select('display_name, avatar_url')
     .eq('id', user.id)
     .single();
+
+  const displayName = profile?.display_name || user.email || 'Usuário';
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[240px_1fr_300px] bg-[#111317] text-[#F9FAFB]">
@@ -62,8 +65,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Painel Direito */}
       <aside className="hidden lg:flex flex-col gap-6 bg-[#1A1D24] border-l border-[#2B303B] p-5">
         <div className="flex items-center justify-end gap-3">
-          <span className="text-sm text-[#9CA3AF] truncate">{profile?.display_name || user.email}</span>
-          <UserAvatar src={profile?.avatar_url} name={profile?.display_name || user.email} size="sm" />
+          <span className="text-sm text-[#9CA3AF] truncate">{displayName}</span>
+          <UserAvatar src={profile?.avatar_url} name={displayName} size="sm" />
+          <LogoutButton variant="compact" />
         </div>
         <div className="rounded-xl bg-[#20242C] border border-[#2B303B] p-4 text-sm text-[#9CA3AF]">
           <p className="font-semibold text-[#F9FAFB] mb-1">Continuar assistindo</p>
